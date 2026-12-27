@@ -4,7 +4,54 @@ using Dalamud.Plugin.Ipc;
 
 namespace DeepDungeon.Fsd.Dalamud.moveHelper;
 
+// Keep existing DDH callers and both legacy vnavmesh namespaces behind one dispatcher.
 public static class VNav
+{
+	private static readonly NavexDriver Navex = new();
+	private static readonly NavigationRouter Router = new(Navex, new MeshDriver(), new DirectDriver(),
+		() => Environment.TickCount64, message => Service.Log.Info("[DDH/Nav] " + message));
+
+	internal static long RequestId => Router.RequestId;
+	internal static void Cancel(long id) => Router.Cancel(id);
+	internal static void Tick() => Router.Tick();
+	internal static void Reset() => Router.Reset();
+	internal static (string Name, bool External, string Reason) Inspect()
+	{
+		var provider = Router.PreferredDriver;
+		if (provider == Navex) return (provider.Name, true, "");
+		string reason = Router.RetryingNavex
+			? L10n.Text("Navex 上次寻路失败，稍后自动重试。", "Navex failed to route. Retrying shortly.")
+			: Navex.Probe().Message;
+		return (provider.Name, provider is MeshDriver, reason);
+	}
+	internal static Vector3? NearestGround(Vector3 point)
+	{
+		try { return Navex.Nearest(point); } catch { return null; }
+	}
+	public static bool NavmeshReady() => Router.ExternalReady;
+
+	public static class SimpleMove
+	{
+		public static bool PathfindInProgress() => Router.State == RouteState.Planning ||
+			(!Router.Active && VNavMeshIpc.SimpleMove.PathfindInProgress());
+		public static bool PathfindAndMoveTo(Vector3 dest, bool fly = false) => Router.Start(dest, fly);
+	}
+
+	public static class Path
+	{
+		public static void Stop() => Router.Stop();
+		public static bool IsRunning() => Router.Active ? Router.State == RouteState.Moving :
+			Navex.Busy || VNavMeshIpc.Path.IsRunning();
+		public static int NumWaypoints() => Router.Active ? Router.Remaining : VNavMeshIpc.Path.NumWaypoints();
+	}
+
+	public static class Nav
+	{
+		public static void PathfindCancelAll() => Router.Stop();
+	}
+}
+
+internal static class VNavMeshIpc
 {
 	public static class SimpleMove
 	{
